@@ -13,4 +13,6 @@ export const KBO_TEAMS = [
 
 export type TeamName = typeof KBO_TEAMS[number]['name'];
 
-export const DEFAULT_FAVORITE_TEAM: TeamName = '삼성 라이온즈';
+export function findTeamNameById(teamId: number | null | undefined): TeamName | null {
+    return KBO_TEAMS.find((team) => team.id === teamId)?.name ?? null;
+}
