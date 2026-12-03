@@ -3,7 +3,7 @@ import { KBO_TEAMS } from '../constants/teams.ts';
 import type { TeamName } from '../constants/teams.ts';
 
 interface FavoriteTeamSelectorProps {
-    value: TeamName;
+    value: TeamName | null;
     onChange: (team: TeamName) => void;
 }
 
@@ -15,9 +15,10 @@ export default function FavoriteTeamSelector({ value, onChange }: FavoriteTeamSe
 
             <select
                 className="team-select-box"
-                value={value}
+                value={value ?? ''}
                 onChange={(e) => onChange(e.target.value as TeamName)}
             >
+                {value === null && <option value="" disabled>응원팀 선택</option>}
                 {KBO_TEAMS.map((team) => (
                     <option key={team.id} value={team.name}>{team.name}</option>
                 ))}
