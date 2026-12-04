@@ -12,7 +12,11 @@ from service.services.prediction_service import PredictionService
 KST = ZoneInfo("Asia/Seoul")
 
 
+STARTUP_RUN_DELAY_SECONDS = 30
+
+
 def _precompute_predictions() -> None:
+
     service = PredictionService()
     games = service.get_upcoming_games()
     print(f"[스케줄러] 사전계산 대상 경기 {len(games)}건")
@@ -64,25 +68,22 @@ def run_daily_batch_job() -> None:
     try:
         pending_dates = _pending_run_dates(db_saver, target_date)
         if not pending_dates:
-            print(f"[스케줄러] {target_date} 배치는 이미 실행됨 - 스킵")
-            return
+            print(f"[스케줄러] {target_date} 배치는 이미 실행됨 - 통계 갱신은 스킵")
 
-        ran_any = False
         for run_date in pending_dates:
             print(f"[스케줄러] {run_date} 배치 실행 시작")
             try:
                 run_daily_update(dataset_dir="dataset", db_config=db_config, dry_run=False, today=run_date)
                 db_saver.record_run(run_date)
                 print(f"[스케줄러] {run_date} 배치 실행 완료")
-                ran_any = True
             except Exception as e:
                 print(f"[스케줄러] {run_date} 배치 실행 중 오류 발생:\n{traceback.format_exc()}")
                 raise RuntimeError(
                     f"{run_date} 배치 실행 실패 - 다음 스케줄에서 이 날짜부터 재시도됩니다"
                 ) from e
 
-        if ran_any:
-            _precompute_predictions()
+
+        _precompute_predictions()
     finally:
         DatabaseSaver.release_daily_batch_lock(lock_conn)
 
@@ -94,6 +95,16 @@ def _log_job_error(event) -> None:
 def start_scheduler() -> BackgroundScheduler:
     scheduler = BackgroundScheduler(timezone=KST)
     scheduler.add_listener(_log_job_error, EVENT_JOB_ERROR)
-    scheduler.add_job(run_daily_batch_job, "cron", hour=0, minute=0, id="daily_update")
+    scheduler.add_job(
+        run_daily_batch_job,
+        "cron",
+        hour=0,
+        minute=0,
+        id="daily_update",
+        next_run_time=datetime.now(tz=KST) + timedelta(seconds=STARTUP_RUN_DELAY_SECONDS),
+        misfire_grace_time=3600,
+        coalesce=True,
+        max_instances=1,
+    )
     scheduler.start()
     return scheduler
