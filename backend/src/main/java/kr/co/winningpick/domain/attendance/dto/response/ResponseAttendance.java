@@ -1,4 +1,4 @@
-package kr.co.winningpick.domain.attendance.dto;
+package kr.co.winningpick.domain.attendance.dto.response;
 
 import java.time.LocalDateTime;
 

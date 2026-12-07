@@ -1,6 +1,7 @@
 package kr.co.winningpick.domain.attendance.entity;
 
 import jakarta.persistence.*;
+import kr.co.winningpick.domain.attendance.type.VerifyMethod;
 import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;

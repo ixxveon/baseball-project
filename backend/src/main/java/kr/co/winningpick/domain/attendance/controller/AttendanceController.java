@@ -2,8 +2,8 @@ package kr.co.winningpick.domain.attendance.controller;
 
 import jakarta.validation.Valid;
 import kr.co.winningpick.domain.attendance.docs.AttendanceControllerDocs;
-import kr.co.winningpick.domain.attendance.dto.RequestAttendanceGps;
-import kr.co.winningpick.domain.attendance.dto.ResponseAttendance;
+import kr.co.winningpick.domain.attendance.dto.request.RequestAttendanceGps;
+import kr.co.winningpick.domain.attendance.dto.response.ResponseAttendance;
 import kr.co.winningpick.domain.attendance.service.AttendanceService;
 import kr.co.winningpick.global.exception.BusinessException;
 import kr.co.winningpick.global.exception.GlobalErrorCode;

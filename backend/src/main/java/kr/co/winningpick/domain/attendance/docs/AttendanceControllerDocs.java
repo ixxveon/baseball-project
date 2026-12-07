@@ -4,8 +4,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import kr.co.winningpick.domain.attendance.dto.ResponseAttendance;
-import kr.co.winningpick.domain.attendance.dto.RequestAttendanceGps;
+import kr.co.winningpick.domain.attendance.dto.response.ResponseAttendance;
+import kr.co.winningpick.domain.attendance.dto.request.RequestAttendanceGps;
 
 @Tag(name = "Attendance", description = "직관 인증 API")
 public interface AttendanceControllerDocs {

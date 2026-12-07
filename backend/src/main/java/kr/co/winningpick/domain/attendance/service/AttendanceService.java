@@ -1,8 +1,8 @@
 package kr.co.winningpick.domain.attendance.service;
 
-import kr.co.winningpick.domain.attendance.dto.ResponseAttendance;
+import kr.co.winningpick.domain.attendance.dto.response.ResponseAttendance;
 import kr.co.winningpick.domain.attendance.entity.Attendance;
-import kr.co.winningpick.domain.attendance.entity.VerifyMethod;
+import kr.co.winningpick.domain.attendance.type.VerifyMethod;
 import kr.co.winningpick.domain.attendance.exception.AttendanceErrorCode;
 import kr.co.winningpick.domain.attendance.model.Stadium;
 import kr.co.winningpick.domain.attendance.model.TodayGame;
@@ -14,7 +14,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import kr.co.winningpick.domain.attendance.dto.RequestAttendanceGps;
+import kr.co.winningpick.domain.attendance.dto.request.RequestAttendanceGps;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;

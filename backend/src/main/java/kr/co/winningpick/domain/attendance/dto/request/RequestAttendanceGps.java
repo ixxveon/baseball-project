@@ -1,4 +1,4 @@
-package kr.co.winningpick.domain.attendance.dto;
+package kr.co.winningpick.domain.attendance.dto.request;
 
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
