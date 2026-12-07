@@ -30,7 +30,6 @@ export interface CalendarGame {
 
 const KBO_TEAMS = ['KIA', 'LG', '두산', 'KT', 'SSG', 'NC', '한화', '롯데', '삼성', '키움'] as const;
 
-// '삼성 라이온즈' → '삼성' (캘린더 API와 DB는 짧은 팀 이름을 사용)
 const toShortTeamName = (fullName: string): string => fullName.split(' ')[0];
 
 const pad = (n: number): string => String(n).padStart(2, '0');
@@ -47,11 +46,9 @@ const getTodayString = (): string => {
 
 export const DirectRecommendCalendar: React.FC = () => {
     const myInfo = useMyInfo();
-    // null이면 사용자가 아직 직접 고르지 않은 상태
     const [chosenTeam, setChosenTeam] = useState<string | null>(null);
 
     const favoriteTeamName = findTeamNameById(myInfo?.favoriteTeamId);
-    // 직접 고른 팀 > 내 응원팀 > 목록 첫 번째 팀 순서로 결정
     const selectedTeam: string =
         chosenTeam ?? (favoriteTeamName ? toShortTeamName(favoriteTeamName) : KBO_TEAMS[0]);
     const [currentYearMonth, setCurrentYearMonth] = useState<string>(getCurrentYearMonth);
@@ -61,32 +58,40 @@ export const DirectRecommendCalendar: React.FC = () => {
     const today = getTodayString();
 
     useEffect(() => {
+        let cancelled = false;
+
+        const fetchCalendarData = async () => {
+            setLoading(true);
+            try {
+                const response = await axiosInstance.get('/calendar/recommendations', {
+                    params: {
+                        teamName: selectedTeam,
+                        yearMonth: currentYearMonth,
+                    },
+                });
+                if (cancelled) return;
+
+                const data: CalendarGame[] = response.data.data || response.data;
+
+                const gameMap: Record<string, CalendarGame> = {};
+                data.forEach((game) => {
+                    gameMap[game.matchDate] = game;
+                });
+                setGames(gameMap);
+            } catch (error) {
+                if (cancelled) return;
+                console.error('직관 추천 데이터 로딩 실패:', error);
+            } finally {
+                if (!cancelled) setLoading(false);
+            }
+        };
+
         void fetchCalendarData();
+
+        return () => {
+            cancelled = true;
+        };
     }, [selectedTeam, currentYearMonth]);
-
-    const fetchCalendarData = async () => {
-        setLoading(true);
-        try {
-            const response = await axiosInstance.get('/calendar/recommendations', {
-                params: {
-                    teamName: selectedTeam,
-                    yearMonth: currentYearMonth,
-                },
-            });
-
-            const data: CalendarGame[] = response.data.data || response.data;
-
-            const gameMap: Record<string, CalendarGame> = {};
-            data.forEach((game) => {
-                gameMap[game.matchDate] = game;
-            });
-            setGames(gameMap);
-        } catch (error) {
-            console.error('직관 추천 데이터 로딩 실패:', error);
-        } finally {
-            setLoading(false);
-        }
-    };
 
     const getTrafficLightStyle = (score: number) => {
         if (score >= 60) return { bg: '#10b981', color: '#ffffff' };
