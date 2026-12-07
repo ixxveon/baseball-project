@@ -12,6 +12,7 @@ export default function MyPage(): React.JSX.Element {
     const navigate = useNavigate();
     const myInfo = useMyInfo();
     const [gpsMessage, setGpsMessage] = useState<string | null>(null);
+    const [gpsSuccess, setGpsSuccess] = useState<boolean>(false);
     const favoriteTeamName = KBO_TEAMS.find((team) => team.id === myInfo?.favoriteTeamId)?.name;
     const joinDate = myInfo ? myInfo.createdAt.slice(0, 10).replace(/-/g, '.') : '-';
 
@@ -37,11 +38,10 @@ export default function MyPage(): React.JSX.Element {
 
     const handleGpsVerify = (): void => {
         setGpsMessage(null);
+        setGpsSuccess(false);
 
         if (!navigator.geolocation) {
-            const msg = '이 브라우저는 위치 정보를 지원하지 않습니다.';
-            setGpsMessage(msg);
-            alert(msg);
+            setGpsMessage('이 브라우저는 위치 정보를 지원하지 않습니다.');
             return;
         }
 
@@ -49,32 +49,27 @@ export default function MyPage(): React.JSX.Element {
             async (position) => {
                 const { latitude, longitude } = position.coords;
                 try {
-                    const res = await axiosInstance.post('/attendances/gps', {
+                    await axiosInstance.post('/attendances/gps', {
                         latitude,
                         longitude,
                     });
-                    console.log('위치 인증 성공:', res.data);
-                    const msg = '위치 인증이 완료되었습니다.';
-                    setGpsMessage(msg);
-                    alert(msg);
+                    setGpsSuccess(true);
+                    setGpsMessage('위치 인증이 완료되었습니다.');
                 } catch (err) {
                     console.error('위치 인증 요청 실패:', err);
                     const serverMessage = axios.isAxiosError(err) ? err.response?.data?.message : undefined;
-                    const msg = serverMessage ?? '위치 인증 서버 처리 중 오류가 발생했습니다. 다시 시도해 주세요.';
-                    setGpsMessage(msg);
-                    alert(msg);
+                    setGpsMessage(serverMessage ?? '위치 인증 서버 처리 중 오류가 발생했습니다. 다시 시도해 주세요.');
                 }
             },
             (err) => {
                 console.error('GPS 위치 조회 실패:', err.code, err.message);
-                const msg =
+                setGpsMessage(
                     err.code === 1
                         ? '위치 권한이 거부되어 있습니다. 브라우저 주소창 왼쪽에서 위치 권한을 허용해 주세요.'
                         : err.code === 3
                             ? '위치 정보를 가져오는 시간이 초과되었습니다. 다시 시도해 주세요.'
-                            : '현재 위치를 가져올 수 없습니다. 위치 설정을 확인해 주세요.';
-                setGpsMessage(msg);
-                alert(msg);
+                            : '현재 위치를 가져올 수 없습니다. 위치 설정을 확인해 주세요.'
+                );
             },
             {
                 enableHighAccuracy: true,
@@ -186,10 +181,10 @@ export default function MyPage(): React.JSX.Element {
                             <div className="card-title">직관 인증</div>
                             <div className="card-desc">경기장 위치나 티켓 사진으로 인증해요</div>
                             {gpsMessage && (
-                                <p style={{ marginTop: '8px', fontSize: '13px', fontWeight: 600, color: '#dc2626' }}>
+                                <p style={{ marginTop: '8px', fontSize: '13px', fontWeight: 600, color: gpsSuccess ? '#16a34a' : '#dc2626' }}>
                                     {gpsMessage}
                                 </p>
-                                )}
+                            )}
                         </div>
                         <div className="verify-buttons">
                             <button className="btn-outline" onClick={handleGpsVerify}>위치 인증</button>
