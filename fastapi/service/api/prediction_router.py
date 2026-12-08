@@ -8,6 +8,7 @@ from service.schemas.prediction_schema import (
     RecentRecordSchema,
     UpcomingGameSchema,
     WinPredictionRequest,
+    WinPredictionSummarySchema,
 )
 from service.services.prediction_service import LoginRequiredError, PredictionService
 
@@ -41,6 +42,17 @@ COMMON_ERRORS = {
         "서버 내부 오류가 발생했습니다. 잠시 후 다시 시도해주세요.",
     ),
 }
+
+GUEST_SUMMARY_MESSAGE = "로그인하면 AI 상세 분석을 볼 수 있습니다."
+
+
+def _hide_summary_for_guest(data: PredictionResultDataSchema) -> PredictionResultDataSchema:
+    """비로그인은 승률·예상 스코어만 보여주고, LLM이 쓴 상세 분석 문장은 안내 문구로 바꾼다."""
+    guest_summary = WinPredictionSummarySchema(
+        **{field: GUEST_SUMMARY_MESSAGE for field in WinPredictionSummarySchema.model_fields}
+    )
+    guest_result = data.result.model_copy(update={"summary": guest_summary})
+    return data.model_copy(update={"result": guest_result})
 
 
 @router.get(
@@ -111,7 +123,8 @@ def prepare_matchup_prompt(
     summary="경기 승률 예측",
     description=(
         "gameId에 해당하는 경기의 AI 승률 예측 결과를 반환합니다. "
-        "오늘 저장된 분석은 누구나 조회할 수 있고, 새 분석 생성(LLM 호출)은 로그인한 요청만 가능합니다."
+        "오늘 저장된 분석은 누구나 조회할 수 있고, 새 분석 생성(LLM 호출)은 로그인한 요청만 가능합니다. "
+        "비로그인 응답은 승률·예상 스코어만 담고 상세 분석 문장은 안내 문구로 대체합니다."
     ),
     responses={
         400: _error_example("잘못된 요청 (예: 존재하지 않는 경기)", "경기를 찾을 수 없습니다."),
@@ -134,6 +147,9 @@ def predict_win_rate(
         )
     except LoginRequiredError as e:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e)) from e
+
+    if not is_logged_in:
+        result = _hide_summary_for_guest(result)
 
     return ApiResponse[PredictionResultDataSchema](
         success=True,
