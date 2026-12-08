@@ -11,7 +11,6 @@ export const KBO_TEAMS = [
     { id: 10, name: '키움 히어로즈' },
 ] as const;
 
-
 export type TeamName = typeof KBO_TEAMS[number]['name'];
 
 export function findTeamNameById(teamId: number | null | undefined): TeamName | null {
@@ -19,5 +18,4 @@ export function findTeamNameById(teamId: number | null | undefined): TeamName | 
 }
 
 export function findTeamIdByName(teamName: string | null | undefined): number | null {
-    return KBO_TEAMS.find((team) => team.name === teamName)?.id ?? null;
-}
+    return KBO_TEAMS.find((team) => team.name === teamName)?.id ??

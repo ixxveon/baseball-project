@@ -8,8 +8,12 @@ from core.recommendation_score import (
     win_prob_for_team,
 )
 from core.weather_service import WeatherService
+from core.win_probability import WinEstimate, estimate_win
 from service.preprocessor.postgres_repository import PostgresPredictionRepository
 from service.prompts.win_prediction_prompt import (
+    WEATHER_STATUS_ERROR,
+    WEATHER_STATUS_NOT_READY,
+    WEATHER_STATUS_OK,
     WIN_PREDICTION_SYSTEM_PROMPT,
     build_llm_user_prompt,
 )
@@ -29,6 +33,10 @@ from service.schemas.prediction_schema import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class LoginRequiredError(Exception):
+    """저장된 분석이 없어 새로 생성해야 하는데 비로그인 요청인 경우."""
 
 
 class PredictionRepository(Protocol):
@@ -67,6 +75,9 @@ class PredictionService:
         self.weather_service = weather_service or WeatherService()
 
     def prepare_matchup_prompt(self, game_id: int) -> PreparePromptDataSchema:
+        return self._prepare(game_id)[0]
+
+    def _prepare(self, game_id: int) -> tuple[PreparePromptDataSchema, WinEstimate]:
         raw_stats = self.repository.get_matchup_stats(game_id)
 
         home_team = TeamStatSchema(
@@ -90,7 +101,7 @@ class PredictionService:
             ) if p is not None
         ]
 
-        weather = self._fetch_weather(raw_stats)
+        weather, weather_status = self._fetch_weather(raw_stats)
 
         matchup_payload = PreprocessedMatchupSchema(
             gameId=game_id,
@@ -101,16 +112,36 @@ class PredictionService:
             weather=weather,
         )
 
-        user_prompt = build_llm_user_prompt(matchup_payload.model_dump())
+        estimate = estimate_win(
+            home_hitters=raw_stats["home_hitters"],
+            away_hitters=raw_stats["away_hitters"],
+            home_pitcher=raw_stats["home_pitcher"],
+            away_pitcher=raw_stats["away_pitcher"],
+        )
 
-        return PreparePromptDataSchema(
+        user_prompt = build_llm_user_prompt(
+            matchup_payload.model_dump(),
+            estimate.as_prompt_dict(),
+            weather_status,
+        )
+
+        prompt_data = PreparePromptDataSchema(
             systemPrompt=WIN_PREDICTION_SYSTEM_PROMPT,
             userPrompt=user_prompt,
             preprocessedMatchup=matchup_payload,
         )
+        return prompt_data, estimate
 
-    def predict(self, game_id: int) -> PredictionResultDataSchema:
-        prompt_data = self.prepare_matchup_prompt(game_id)
+    def predict(self, game_id: int, allow_generate: bool = True) -> PredictionResultDataSchema:
+        # 비로그인은 이미 저장된 분석만 볼 수 있다. 새 분석(LLM 호출)이 필요하면 전처리 전에 바로 막는다.
+        if not allow_generate and self.repository.get_cached_prediction(game_id) is None:
+            raise LoginRequiredError("로그인하면 AI 분석을 볼 수 있습니다.")
+
+        prompt_data, estimate = self._prepare(game_id)
+        calculated = {
+            "homeWinProb": estimate.home_win_prob,
+            "scorePredict": estimate.score_predict,
+        }
 
         weather = prompt_data.preprocessedMatchup.weather
         weather_adjustment = calculate_weather_adjustment(
@@ -125,10 +156,12 @@ class PredictionService:
             recommendation_score = cached["recommendation_score"]
         else:
             try:
-                result = self.llm_service.generate_win_summary(
+                llm_result = self.llm_service.generate_win_summary(
                     prompt_data.systemPrompt,
                     prompt_data.userPrompt,
                 )
+                # 승률/스코어는 서버 계산값으로 고정 (LLM이 복사하다 틀려도 덮어씀)
+                result = llm_result.model_copy(update=calculated)
                 recommendation_score = calculate_recommendation_score(result.homeWinProb, weather_adjustment)
                 self.repository.save_prediction(
                     game_id=game_id,
@@ -138,7 +171,8 @@ class PredictionService:
                     weather_adjustment=weather_adjustment,
                 )
             except LLMGenerationError:
-                result = LLMService.get_fallback_response()
+                # LLM이 실패해도 수치는 서버 계산값을 보여주고, 코멘트만 안내 문구로 대체 (저장은 안 함)
+                result = LLMService.get_fallback_response().model_copy(update=calculated)
                 recommendation_score = calculate_recommendation_score(result.homeWinProb, weather_adjustment)
 
         return PredictionResultDataSchema(
@@ -224,7 +258,12 @@ class PredictionService:
         best = max(hitters, key=score)
         return KeyPlayerSchema(name=best["name"], side=side, recentWrc=score(best))
 
-    def _fetch_weather(self, raw_stats: dict[str, Any]) -> WeatherSchema | None:
+    def _fetch_weather(self, raw_stats: dict[str, Any]) -> tuple[WeatherSchema | None, str]:
+        """(날씨, 상태)를 반환한다.
+        - 정상 조회: (WeatherSchema, "ok")
+        - 조회는 정상이나 예보 없음: (None, "not_ready")
+        - 키 누락/네트워크 오류 등 조회 실패: (None, "error")
+        """
         try:
             forecast = self.weather_service.get_forecast(
                 lat=raw_stats["stadium_latitude"],
@@ -233,14 +272,15 @@ class PredictionService:
             )
         except Exception:
             logger.exception("날씨 정보 조회 실패")
-            return None
+            return None, WEATHER_STATUS_ERROR
 
         if forecast is None:
-            return None
+            return None, WEATHER_STATUS_NOT_READY
 
-        return WeatherSchema(
+        weather = WeatherSchema(
             temperature=forecast["temperature"],
             humidity=forecast["humidity"],
             condition=forecast["condition_label"],
             isRain=forecast["is_rain"],
         )
+        return weather, WEATHER_STATUS_OK
