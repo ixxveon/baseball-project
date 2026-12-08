@@ -2,7 +2,16 @@ from fastapi.testclient import TestClient
 
 from main import app
 from service.api import prediction_router
-from service.schemas.prediction_schema import RecentRecordSchema
+from service.schemas.prediction_schema import (
+    HeadToHeadSchema,
+    PitcherStatSchema,
+    PredictionResultDataSchema,
+    PreprocessedMatchupSchema,
+    RecentRecordSchema,
+    TeamStatSchema,
+    WinPredictionResultSchema,
+    WinPredictionSummarySchema,
+)
 from service.services.prediction_service import LoginRequiredError
 
 # 실제 라우터 등록 경로에 맞게 수정하세요 (api_router 안에서 prediction_router가 붙는 위치 기준)
@@ -157,6 +166,65 @@ def test_logged_in_request_can_generate(monkeypatch):
     client.post(f"{PREFIX}/predict", json={"gameId": 1}, headers={"Authorization": "Bearer x"})
 
     assert calls == [True]
+
+
+# ---------- 비로그인 상세 분석 숨김 ----------
+
+def make_prediction(game_id: int = 1) -> PredictionResultDataSchema:
+    team = TeamStatSchema(pitcher=PitcherStatSchema(name="투수", ip=10.0, era=3.0), hitters=[])
+    return PredictionResultDataSchema(
+        gameId=game_id,
+        preprocessedMatchup=PreprocessedMatchupSchema(
+            gameId=game_id,
+            homeTeam=team,
+            awayTeam=team,
+            headToHead=HeadToHeadSchema(homeWins=1, awayWins=2),
+            keyPlayers=[],
+        ),
+        result=WinPredictionResultSchema(
+            homeWinProb=55.0,
+            scorePredict="5:3",
+            summary=WinPredictionSummarySchema(
+                pitcherComparison="선발 분석",
+                battingComparison="타선 분석",
+                homeAdvantage="홈 이점",
+                headToHead="상대 전적",
+                keyPlayer="키플레이어",
+                weatherComment="날씨",
+            ),
+        ),
+        recommendationScore=60,
+    )
+
+
+def test_guest_gets_score_but_not_summary(monkeypatch):
+    monkeypatch.setattr(
+        prediction_router.prediction_service,
+        "predict",
+        lambda game_id, allow_generate=True: make_prediction(game_id),
+    )
+
+    res = client.post(f"{PREFIX}/predict", json={"gameId": 1})
+
+    assert res.status_code == 200
+    result = res.json()["data"]["result"]
+    assert result["homeWinProb"] == 55.0
+    assert result["scorePredict"] == "5:3"
+    assert set(result["summary"].values()) == {prediction_router.GUEST_SUMMARY_MESSAGE}
+
+
+def test_logged_in_gets_full_summary(monkeypatch):
+    monkeypatch.setattr(
+        prediction_router.prediction_service,
+        "predict",
+        lambda game_id, allow_generate=True: make_prediction(game_id),
+    )
+    monkeypatch.setattr(prediction_router, "member_id_from_authorization", lambda header: 1)
+
+    res = client.post(f"{PREFIX}/predict", json={"gameId": 1}, headers={"Authorization": "Bearer x"})
+
+    assert res.status_code == 200
+    assert res.json()["data"]["result"]["summary"]["pitcherComparison"] == "선발 분석"
 
 
 # ---------- 숨김 API는 호출 가능해야 함 ----------
