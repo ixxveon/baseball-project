@@ -16,3 +16,7 @@ export type TeamName = typeof KBO_TEAMS[number]['name'];
 export function findTeamNameById(teamId: number | null | undefined): TeamName | null {
     return KBO_TEAMS.find((team) => team.id === teamId)?.name ?? null;
 }
+
+export function findTeamIdByName(teamName: string | null | undefined): number | null {
+    return KBO_TEAMS.find((team) => team.name === teamName)?.id ?? null;
+}
