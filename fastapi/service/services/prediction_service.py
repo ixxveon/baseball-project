@@ -1,7 +1,7 @@
 import logging
 from typing import Any, Protocol
 
-from core.llm_service import LLMGenerationError, LLMService
+from core.llm_service import LLMService
 from core.recommendation_score import (
     calculate_recommendation_score,
     calculate_weather_adjustment,
@@ -35,8 +35,8 @@ from service.schemas.prediction_schema import (
 logger = logging.getLogger(__name__)
 
 
-class LoginRequiredError(Exception):
-    """저장된 분석이 없어 새로 생성해야 하는데 비로그인 요청인 경우."""
+class PredictionNotReadyError(Exception):
+    """오늘 저장된 분석이 아직 없는 경우 (스케줄러 생성 전이거나 생성에 실패)."""
 
 
 class PredictionRepository(Protocol):
@@ -50,6 +50,7 @@ class PredictionRepository(Protocol):
             result_json: dict[str, Any],
             recommendation_score: int,
             weather_adjustment: int,
+            matchup_json: dict[str, Any],
     ) -> None:
         ...
 
@@ -132,10 +133,11 @@ class PredictionService:
         )
         return prompt_data, estimate
 
-    def predict(self, game_id: int, allow_generate: bool = True) -> PredictionResultDataSchema:
-        # 비로그인은 이미 저장된 분석만 볼 수 있다. 새 분석(LLM 호출)이 필요하면 전처리 전에 바로 막는다.
-        if not allow_generate and self.repository.get_cached_prediction(game_id) is None:
-            raise LoginRequiredError("로그인하면 AI 분석을 볼 수 있습니다.")
+    def generate_and_save(self, game_id: int) -> None:
+        """배치 전용. 오늘 저장된 분석이 없을 때만 전처리, LLM 호출, 저장을 한다.
+        LLM 실패는 예외로 그대로 올려서 호출부(스케줄러)가 실패로 집계하게 한다."""
+        if self.repository.get_cached_prediction(game_id) is not None:
+            return
 
         prompt_data, estimate = self._prepare(game_id)
         calculated = {
@@ -150,36 +152,34 @@ class PredictionService:
             is_rain=weather.isRain if weather else None,
         )
 
+        llm_result = self.llm_service.generate_win_summary(
+            prompt_data.systemPrompt,
+            prompt_data.userPrompt,
+        )
+        # 승률/스코어는 서버 계산값으로 고정 (LLM이 복사하다 틀려도 덮어씀)
+        result = llm_result.model_copy(update=calculated)
+        recommendation_score = calculate_recommendation_score(result.homeWinProb, weather_adjustment)
+
+        self.repository.save_prediction(
+            game_id=game_id,
+            home_win_prob=result.homeWinProb,
+            result_json=result.model_dump(),
+            recommendation_score=recommendation_score,
+            weather_adjustment=weather_adjustment,
+            matchup_json=prompt_data.preprocessedMatchup.model_dump(),
+        )
+
+    def predict(self, game_id: int) -> PredictionResultDataSchema:
+        """사용자 조회용. DB에 저장된 오늘 분석만 읽고, 없으면 LLM을 호출하지 않고 준비 중 예외를 낸다."""
         cached = self.repository.get_cached_prediction(game_id)
-        if cached is not None:
-            result = WinPredictionResultSchema.model_validate(cached["result_json"])
-            recommendation_score = cached["recommendation_score"]
-        else:
-            try:
-                llm_result = self.llm_service.generate_win_summary(
-                    prompt_data.systemPrompt,
-                    prompt_data.userPrompt,
-                )
-                # 승률/스코어는 서버 계산값으로 고정 (LLM이 복사하다 틀려도 덮어씀)
-                result = llm_result.model_copy(update=calculated)
-                recommendation_score = calculate_recommendation_score(result.homeWinProb, weather_adjustment)
-                self.repository.save_prediction(
-                    game_id=game_id,
-                    home_win_prob=result.homeWinProb,
-                    result_json=result.model_dump(),
-                    recommendation_score=recommendation_score,
-                    weather_adjustment=weather_adjustment,
-                )
-            except LLMGenerationError:
-                # LLM이 실패해도 수치는 서버 계산값을 보여주고, 코멘트만 안내 문구로 대체 (저장은 안 함)
-                result = LLMService.get_fallback_response().model_copy(update=calculated)
-                recommendation_score = calculate_recommendation_score(result.homeWinProb, weather_adjustment)
+        if cached is None:
+            raise PredictionNotReadyError("분석 준비 중입니다.")
 
         return PredictionResultDataSchema(
             gameId=game_id,
-            preprocessedMatchup=prompt_data.preprocessedMatchup,
-            recommendationScore=recommendation_score,
-            result=result,
+            preprocessedMatchup=PreprocessedMatchupSchema.model_validate(cached["matchup_json"]),
+            recommendationScore=cached["recommendation_score"],
+            result=WinPredictionResultSchema.model_validate(cached["result_json"]),
         )
 
     def get_upcoming_games(self) -> list[UpcomingGameSchema]:
