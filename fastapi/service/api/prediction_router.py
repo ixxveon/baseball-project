@@ -8,7 +8,10 @@ from service.schemas.prediction_schema import (
     UpcomingGameSchema,
     WinPredictionRequest,
 )
-from service.services.prediction_service import PredictionNotReadyError, PredictionService
+from service.services.prediction_service import (
+    PredictionNotReadyError,
+    PredictionService,
+)
 
 router = APIRouter(
     prefix="/ai",

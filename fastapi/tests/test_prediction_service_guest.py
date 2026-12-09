@@ -12,7 +12,10 @@ from service.schemas.prediction_schema import (
     WinPredictionResultSchema,
     WinPredictionSummarySchema,
 )
-from service.services.prediction_service import PredictionNotReadyError, PredictionService
+from service.services.prediction_service import (
+    PredictionNotReadyError,
+    PredictionService,
+)
 
 
 def _llm_result() -> WinPredictionResultSchema:
