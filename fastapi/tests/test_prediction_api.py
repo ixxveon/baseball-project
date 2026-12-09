@@ -2,8 +2,18 @@ from fastapi.testclient import TestClient
 
 from main import app
 from service.api import prediction_router
-from service.schemas.prediction_schema import RecentRecordSchema
-from service.services.prediction_service import LoginRequiredError
+from service.schemas.prediction_schema import (
+    HeadToHeadSchema,
+    HitterStatSchema,
+    PitcherStatSchema,
+    PredictionResultDataSchema,
+    PreprocessedMatchupSchema,
+    RecentRecordSchema,
+    TeamStatSchema,
+    WinPredictionResultSchema,
+    WinPredictionSummarySchema,
+)
+from service.services.prediction_service import PredictionNotReadyError
 
 # 실제 라우터 등록 경로에 맞게 수정하세요 (api_router 안에서 prediction_router가 붙는 위치 기준)
 PREFIX = "/api/v1/ai"
@@ -40,7 +50,6 @@ def test_prepare_prompt_hidden_from_docs():
 def test_error_examples_in_docs():
     spec = client.get("/openapi.json").json()
     responses = spec["paths"][f"{PREFIX}/predict"]["post"]["responses"]
-    assert "400" in responses
     assert "422" in responses
     assert "500" in responses
 
@@ -69,7 +78,7 @@ def test_success_response_has_no_status(monkeypatch):
 # ---------- 에러 응답 ----------
 
 def test_value_error_returns_400(monkeypatch):
-    def raise_value_error(game_id, allow_generate=True):
+    def raise_value_error(game_id):
         raise ValueError("경기를 찾을 수 없습니다.")
 
     monkeypatch.setattr(prediction_router.prediction_service, "predict", raise_value_error)
@@ -96,7 +105,7 @@ def test_unknown_path_returns_404_in_same_format():
 
 
 def test_unhandled_exception_returns_500(monkeypatch):
-    def boom(game_id, allow_generate=True):
+    def boom(game_id):
         raise RuntimeError("unexpected")
 
     monkeypatch.setattr(prediction_router.prediction_service, "predict", boom)
@@ -107,56 +116,80 @@ def test_unhandled_exception_returns_500(monkeypatch):
     assert_error_format(res.json())
 
 
-# ---------- 비로그인 제한 ----------
+# ---------- 조회 전용 (저장된 분석만 반환) ----------
 
-def test_guest_without_saved_analysis_returns_401(monkeypatch):
-    calls = []
+def _prediction_result() -> PredictionResultDataSchema:
+    team = TeamStatSchema(
+        pitcher=PitcherStatSchema(name="투수", ip=100.0, era=4.2),
+        hitters=[HitterStatSchema(name="타자", pa=500, wrc=105.0)],
+    )
+    return PredictionResultDataSchema(
+        gameId=1,
+        preprocessedMatchup=PreprocessedMatchupSchema(
+            gameId=1,
+            homeTeam=team,
+            awayTeam=team,
+            headToHead=HeadToHeadSchema(homeWins=3, awayWins=2),
+            keyPlayers=[],
+        ),
+        recommendationScore=55,
+        result=WinPredictionResultSchema(
+            homeWinProb=52.5,
+            scorePredict="4:3",
+            summary=WinPredictionSummarySchema(
+                pitcherComparison="a", battingComparison="b", homeAdvantage="c",
+                headToHead="d", keyPlayer="e", weatherComment="f",
+            ),
+        ),
+    )
 
-    def fake_predict(game_id, allow_generate=True):
-        calls.append(allow_generate)
-        raise LoginRequiredError("로그인하면 AI 분석을 볼 수 있습니다.")
+
+def test_saved_analysis_is_returned(monkeypatch):
+    monkeypatch.setattr(prediction_router.prediction_service, "predict", lambda game_id: _prediction_result())
+
+    res = client.post(f"{PREFIX}/predict", json={"gameId": 1})
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["success"] is True
+    assert body["data"]["recommendationScore"] == 55
+    assert body["data"]["result"]["scorePredict"] == "4:3"
+
+
+def test_not_ready_returns_200_with_null_data(monkeypatch):
+    def fake_predict(game_id):
+        raise PredictionNotReadyError("분석 준비 중입니다.")
 
     monkeypatch.setattr(prediction_router.prediction_service, "predict", fake_predict)
 
     res = client.post(f"{PREFIX}/predict", json={"gameId": 1})
 
-    assert res.status_code == 401
-    assert_error_format(res.json())
-    assert calls == [False]
+    assert res.status_code == 200
+    body = res.json()
+    assert body["success"] is True
+    assert body["data"] is None
+    assert body["message"] == "분석 준비 중입니다."
 
 
-def test_invalid_token_is_treated_as_guest(monkeypatch):
+def test_predict_does_not_require_login(monkeypatch):
     calls = []
 
-    def fake_predict(game_id, allow_generate=True):
-        calls.append(allow_generate)
-        raise LoginRequiredError("로그인하면 AI 분석을 볼 수 있습니다.")
+    def fake_predict(game_id):
+        calls.append(game_id)
+        raise PredictionNotReadyError("분석 준비 중입니다.")
 
     monkeypatch.setattr(prediction_router.prediction_service, "predict", fake_predict)
 
-    res = client.post(
+    no_header = client.post(f"{PREFIX}/predict", json={"gameId": 1})
+    bad_token = client.post(
         f"{PREFIX}/predict",
-        json={"gameId": 1},
+        json={"gameId": 2},
         headers={"Authorization": "Bearer not.a.token"},
     )
 
-    assert res.status_code == 401
-    assert calls == [False]
-
-
-def test_logged_in_request_can_generate(monkeypatch):
-    calls = []
-
-    def fake_predict(game_id, allow_generate=True):
-        calls.append(allow_generate)
-        raise ValueError("stop")
-
-    monkeypatch.setattr(prediction_router.prediction_service, "predict", fake_predict)
-    monkeypatch.setattr(prediction_router, "member_id_from_authorization", lambda header: 1)
-
-    client.post(f"{PREFIX}/predict", json={"gameId": 1}, headers={"Authorization": "Bearer x"})
-
-    assert calls == [True]
+    assert no_header.status_code == 200
+    assert bad_token.status_code == 200
+    assert calls == [1, 2]
 
 
 # ---------- 숨김 API는 호출 가능해야 함 ----------
