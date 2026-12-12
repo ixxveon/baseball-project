@@ -1,20 +1,130 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { mockStats, mockHistory } from '../data/mockMyPage';
+import { UserStats, GameRecord } from '../data/mockMyPage';
 import { useMyInfo } from '../hooks/useMyInfo';
 import { KBO_TEAMS } from '../constants/teams';
 import axiosInstance from '../api/axiosInstance';
 import axios from 'axios';
 
+// 백엔드 GET /attendances/me 가 내려주는 직관 기록 1건
+interface AttendanceItem {
+    attendanceId: number;
+    matchDate: string; // 'YYYY-MM-DD'
+    homeTeamName: string; // 짧은 이름 (예: 'LG')
+    awayTeamName: string;
+    stadiumName: string;
+    homeScore: number | null;
+    awayScore: number | null;
+    gameStatus: string;
+    verifyMethod: GameRecord['verifyMethod'];
+}
+
+const HISTORY_LIMIT = 8;
+
+const toShortTeamName = (fullName: string): string => fullName.split(' ')[0];
+
+const toFullTeamName = (shortName: string): string =>
+    KBO_TEAMS.find((team) => toShortTeamName(team.name) === shortName)?.name ?? shortName;
+
+// 내 응원팀이 뛰지 않은 경기는 승패를 판단할 수 없어서 'NONE'(-)으로 표시한다.
+type RecordResult = GameRecord['result'] | 'NONE';
+
+interface HistoryRecord extends Omit<GameRecord, 'result'> {
+    result: RecordResult;
+}
+
+const RESULT_LABEL: Record<RecordResult, string> = {
+    WIN: '승',
+    LOSE: '패',
+    DRAW: '무',
+    CANCELED: '취소',
+    NONE: '-',
+};
+
+// 내 응원팀 기준으로 상대팀/승패를 계산한다.
+// 응원팀이 뛰지 않은 경기는 '홈팀 vs 원정팀'으로 보여주고, 결과는 '-'로 두며 승률 계산에서 제외한다.
+const toGameRecord = (item: AttendanceItem, myTeam: string | null): HistoryRecord => {
+    const base = {
+        id: item.attendanceId,
+        date: item.matchDate.replace(/-/g, '.'),
+        stadium: item.stadiumName,
+        verifyMethod: item.verifyMethod,
+    };
+
+    const isMyGame = myTeam !== null && (item.homeTeamName === myTeam || item.awayTeamName === myTeam);
+    if (!isMyGame) {
+        return {
+            ...base,
+            opponent: `${toFullTeamName(item.homeTeamName)} vs ${toFullTeamName(item.awayTeamName)}`,
+            result: 'NONE',
+        };
+    }
+
+    const isHome = item.homeTeamName === myTeam;
+    const myScore = isHome ? item.homeScore : item.awayScore;
+    const opponentScore = isHome ? item.awayScore : item.homeScore;
+    const opponent = isHome ? item.awayTeamName : item.homeTeamName;
+
+    let result: RecordResult;
+    if (item.gameStatus === 'CANCELED' || myScore === null || opponentScore === null) {
+        result = 'CANCELED';
+    } else if (myScore > opponentScore) {
+        result = 'WIN';
+    } else if (myScore < opponentScore) {
+        result = 'LOSE';
+    } else {
+        result = 'DRAW';
+    }
+
+    return {
+        ...base,
+        // 홈 경기는 'vs', 원정 경기는 '@'
+        opponent: `${isHome ? 'vs' : '@'} ${toFullTeamName(opponent)}`,
+        result,
+    };
+};
 
 export default function MyPage(): React.JSX.Element {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const navigate = useNavigate();
     const myInfo = useMyInfo();
+
+    const [items, setItems] = useState<AttendanceItem[]>([]);
+    const [loading, setLoading] = useState<boolean>(true);
     const [gpsMessage, setGpsMessage] = useState<string | null>(null);
     const [gpsSuccess, setGpsSuccess] = useState<boolean>(false);
+
     const favoriteTeamName = KBO_TEAMS.find((team) => team.id === myInfo?.favoriteTeamId)?.name;
+    const myTeamShortName = favoriteTeamName ? toShortTeamName(favoriteTeamName) : null;
     const joinDate = myInfo ? myInfo.createdAt.slice(0, 10).replace(/-/g, '.') : '-';
+
+    // 응원팀 정보는 나중에 도착할 수 있어서, 서버 데이터(items)와 분리해 매번 계산한다.
+    const records = useMemo<HistoryRecord[]>(
+        () => items.map((item) => toGameRecord(item, myTeamShortName)),
+        [items, myTeamShortName]
+    );
+    const history = records.slice(0, HISTORY_LIMIT);
+    const stats: UserStats = {
+        totalAttendances: records.length,
+        wins: records.filter((r) => r.result === 'WIN').length,
+        draws: records.filter((r) => r.result === 'DRAW').length,
+        losses: records.filter((r) => r.result === 'LOSE').length,
+    };
+
+    const fetchAttendances = async (): Promise<void> => {
+        try {
+            const res = await axiosInstance.get<{ data: AttendanceItem[] }>('/attendances/me');
+            setItems(res.data.data ?? []);
+        } catch (err) {
+            console.error('직관 기록 조회 실패:', err);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        void fetchAttendances();
+    }, []);
 
     const calculateWinRate = (wins: number, losses: number) => {
         const totalDecisions = wins + losses;
@@ -22,7 +132,7 @@ export default function MyPage(): React.JSX.Element {
         return Math.round((wins / totalDecisions) * 100);
     };
 
-    const winRate = calculateWinRate(mockStats.wins, mockStats.losses);
+    const winRate = calculateWinRate(stats.wins, stats.losses);
 
     const getBadgeInfo = (total: number, rate: number) => {
         if (total < 5) return { title: '직관 새싹', desc: '5경기 인증 시 배지가 부여돼요' };
@@ -34,7 +144,7 @@ export default function MyPage(): React.JSX.Element {
         return { title: '열혈 직관러', desc: '70% 넘으면 승리 요정' };
     };
 
-    const badge = getBadgeInfo(mockStats.totalAttendances, winRate);
+    const badge = getBadgeInfo(stats.totalAttendances, winRate);
 
     const handleGpsVerify = (): void => {
         setGpsMessage(null);
@@ -55,6 +165,7 @@ export default function MyPage(): React.JSX.Element {
                     });
                     setGpsSuccess(true);
                     setGpsMessage('위치 인증이 완료되었습니다.');
+                    await fetchAttendances();
                 } catch (err) {
                     console.error('위치 인증 요청 실패:', err);
                     const serverMessage = axios.isAxiosError(err) ? err.response?.data?.message : undefined;
@@ -166,8 +277,8 @@ export default function MyPage(): React.JSX.Element {
                         </div>
                         <div className="stat-card">
                             <div className="stat-label">전적</div>
-                            <div className="stat-value">{mockStats.wins}승 {mockStats.losses}패</div>
-                            <div className="stat-sub">{mockStats.totalAttendances}경기 · {mockStats.draws}무</div>
+                            <div className="stat-value">{stats.wins}승 {stats.losses}패</div>
+                            <div className="stat-sub">{stats.totalAttendances}경기 · {stats.draws}무</div>
                         </div>
                         <div className="stat-card">
                             <div className="stat-label">등급</div>
@@ -196,19 +307,25 @@ export default function MyPage(): React.JSX.Element {
                     <section className="card">
                         <div className="card-title">최근 직관 기록</div>
                         <div className="history-list">
-                            {mockHistory.map((game) => (
-                                <div key={game.id} className="history-row">
-                                    <div>
-                                        <div className="history-game">{game.opponent}</div>
-                                        <div className="history-meta">
-                                            {game.date} · {game.stadium} · {game.verifyMethod === 'GPS' ? '위치 인증' : '티켓 인증'}
+                            {loading ? (
+                                <div className="card-desc">직관 기록을 불러오는 중입니다...</div>
+                            ) : history.length === 0 ? (
+                                <div className="card-desc">아직 직관 기록이 없습니다.</div>
+                            ) : (
+                                history.map((game) => (
+                                    <div key={game.id} className="history-row">
+                                        <div>
+                                            <div className="history-game">{game.opponent}</div>
+                                            <div className="history-meta">
+                                                {game.date} · {game.stadium} · {game.verifyMethod === 'GPS' ? '위치 인증' : '티켓 인증'}
+                                            </div>
                                         </div>
+                                        <span className={`history-result ${game.result === 'WIN' ? 'win' : 'lose'}`}>
+                                            {RESULT_LABEL[game.result]}
+                                        </span>
                                     </div>
-                                    <span className={`history-result ${game.result === 'WIN' ? 'win' : 'lose'}`}>
-                                        {game.result === 'WIN' ? '승' : '패'}
-                                    </span>
-                                </div>
-                            ))}
+                                ))
+                            )}
                         </div>
                     </section>
                 </div>
