@@ -192,6 +192,38 @@ def test_predict_does_not_require_login(monkeypatch):
     assert calls == [1, 2]
 
 
+# ---------- 비로그인 상세 분석 숨김 ----------
+
+def test_guest_gets_score_but_not_summary(monkeypatch):
+    monkeypatch.setattr(
+        prediction_router.prediction_service,
+        "predict",
+        lambda game_id: _prediction_result(),
+    )
+
+    res = client.post(f"{PREFIX}/predict", json={"gameId": 1})
+
+    assert res.status_code == 200
+    result = res.json()["data"]["result"]
+    assert result["homeWinProb"] == 52.5
+    assert result["scorePredict"] == "4:3"
+    assert set(result["summary"].values()) == {prediction_router.GUEST_SUMMARY_MESSAGE}
+
+
+def test_logged_in_gets_full_summary(monkeypatch):
+    monkeypatch.setattr(
+        prediction_router.prediction_service,
+        "predict",
+        lambda game_id: _prediction_result(),
+    )
+    monkeypatch.setattr(prediction_router, "member_id_from_authorization", lambda header: 1)
+
+    res = client.post(f"{PREFIX}/predict", json={"gameId": 1}, headers={"Authorization": "Bearer x"})
+
+    assert res.status_code == 200
+    assert res.json()["data"]["result"]["summary"]["pitcherComparison"] == "a"
+
+
 # ---------- 숨김 API는 호출 가능해야 함 ----------
 
 def test_prepare_prompt_still_callable(monkeypatch):

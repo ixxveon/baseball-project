@@ -1,5 +1,6 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Header
 
+from core.auth import member_id_from_authorization
 from service.schemas.prediction_schema import (
     ApiResponse,
     PredictionResultDataSchema,
@@ -7,6 +8,7 @@ from service.schemas.prediction_schema import (
     RecentRecordSchema,
     UpcomingGameSchema,
     WinPredictionRequest,
+    WinPredictionSummarySchema,
 )
 from service.services.prediction_service import (
     PredictionNotReadyError,
@@ -43,6 +45,17 @@ COMMON_ERRORS = {
         "서버 내부 오류가 발생했습니다. 잠시 후 다시 시도해주세요.",
     ),
 }
+
+GUEST_SUMMARY_MESSAGE = "로그인하면 AI 상세 분석을 볼 수 있습니다."
+
+
+def _hide_summary_for_guest(data: PredictionResultDataSchema) -> PredictionResultDataSchema:
+    """비로그인은 승률·예상 스코어만 보여주고, LLM이 쓴 상세 분석 문장은 안내 문구로 바꾼다."""
+    guest_summary = WinPredictionSummarySchema(
+        **{field: GUEST_SUMMARY_MESSAGE for field in WinPredictionSummarySchema.model_fields}
+    )
+    guest_result = data.result.model_copy(update={"summary": guest_summary})
+    return data.model_copy(update={"result": guest_result})
 
 
 @router.get(
@@ -113,11 +126,15 @@ def prepare_matchup_prompt(
     summary="경기 승률 예측 조회",
     description=(
             "gameId에 해당하는 경기의 AI 승률 예측 결과를 DB에서 조회해 반환합니다. "
-            "분석은 스케줄러가 미리 생성해 저장하며, 아직 없으면 data가 null이고 message로 준비 중임을 알립니다."
+            "분석은 스케줄러가 미리 생성해 저장하며, 아직 없으면 data가 null이고 message로 준비 중임을 알립니다. "
+            "비로그인 응답은 승률·예상 스코어만 담고 상세 분석 문장은 안내 문구로 대체합니다."
     ),
     responses=COMMON_ERRORS,
 )
-def predict_win_rate(payload: WinPredictionRequest):
+def predict_win_rate(
+        payload: WinPredictionRequest,
+        authorization: str | None = Header(default=None),
+):
     try:
         result = prediction_service.predict(game_id=payload.gameId)
     except PredictionNotReadyError as e:
@@ -126,6 +143,9 @@ def predict_win_rate(payload: WinPredictionRequest):
             message=str(e),
             data=None,
         )
+
+    if member_id_from_authorization(authorization) is None:
+        result = _hide_summary_for_guest(result)
 
     return ApiResponse[PredictionResultDataSchema](
         success=True,
