@@ -59,6 +59,47 @@ def test_다른_프로세스가_락_보유시_스킵(env):
     sched._precompute_predictions.assert_not_called()
 
 
+def _yesterday() -> date:
+    return datetime.now(tz=sched.KST).date() - timedelta(days=1)
+
+
+def test_재시도_통계갱신이_끝났으면_사전계산_실행(env):
+    env.return_value.get_last_run_date.return_value = _yesterday()
+
+    sched.run_precompute_retry_job()
+
+    sched._precompute_predictions.assert_called_once()
+    sched.run_daily_update.assert_not_called()
+    env.release_daily_batch_lock.assert_called_once()
+
+
+def test_재시도_통계갱신_전이면_스킵하고_락_해제(env):
+    env.return_value.get_last_run_date.return_value = _yesterday() - timedelta(days=1)
+
+    sched.run_precompute_retry_job()
+
+    sched._precompute_predictions.assert_not_called()
+    env.release_daily_batch_lock.assert_called_once()
+
+
+def test_재시도_배치_기록이_없으면_스킵(env):
+    env.return_value.get_last_run_date.return_value = None
+
+    sched.run_precompute_retry_job()
+
+    sched._precompute_predictions.assert_not_called()
+    env.release_daily_batch_lock.assert_called_once()
+
+
+def test_재시도_다른_프로세스가_락_보유시_스킵(env):
+    env.return_value.try_acquire_daily_batch_lock.return_value = None
+
+    sched.run_precompute_retry_job()
+
+    sched._precompute_predictions.assert_not_called()
+    env.release_daily_batch_lock.assert_not_called()
+
+
 def test_start_scheduler_시작시_1회_실행_등록(monkeypatch):
     scheduler_cls = MagicMock()
     monkeypatch.setattr(sched, "BackgroundScheduler", scheduler_cls)
@@ -66,9 +107,25 @@ def test_start_scheduler_시작시_1회_실행_등록(monkeypatch):
     before = datetime.now(tz=sched.KST)
     sched.start_scheduler()
 
-    kwargs = scheduler_cls.return_value.add_job.call_args.kwargs
-    assert before < kwargs["next_run_time"] <= before + timedelta(seconds=sched.STARTUP_RUN_DELAY_SECONDS + 5)
-    assert kwargs["misfire_grace_time"] == 3600
-    assert kwargs["coalesce"] is True
-    assert kwargs["max_instances"] == 1
+    calls = scheduler_cls.return_value.add_job.call_args_list
+    daily = next(c.kwargs for c in calls if c.kwargs.get("id") == "daily_update")
+    assert before < daily["next_run_time"] <= before + timedelta(seconds=sched.STARTUP_RUN_DELAY_SECONDS + 5)
+    assert daily["misfire_grace_time"] == 3600
+    assert daily["coalesce"] is True
+    assert daily["max_instances"] == 1
     scheduler_cls.return_value.start.assert_called_once()
+
+
+def test_start_scheduler_사전계산_재시도_2시간_간격_등록(monkeypatch):
+    scheduler_cls = MagicMock()
+    monkeypatch.setattr(sched, "BackgroundScheduler", scheduler_cls)
+
+    sched.start_scheduler()
+
+    calls = scheduler_cls.return_value.add_job.call_args_list
+    retry = next(c for c in calls if c.kwargs.get("id") == "precompute_retry")
+    assert retry.args[0] is sched.run_precompute_retry_job
+    assert retry.args[1] == "interval"
+    assert retry.kwargs["hours"] == sched.PRECOMPUTE_RETRY_INTERVAL_HOURS == 2
+    assert retry.kwargs["coalesce"] is True
+    assert retry.kwargs["max_instances"] == 1

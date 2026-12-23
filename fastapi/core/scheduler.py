@@ -13,6 +13,7 @@ KST = ZoneInfo("Asia/Seoul")
 
 
 STARTUP_RUN_DELAY_SECONDS = 30
+PRECOMPUTE_RETRY_INTERVAL_HOURS = 2
 
 
 def _precompute_predictions() -> None:
@@ -25,7 +26,7 @@ def _precompute_predictions() -> None:
     failures: list[Exception] = []
     for g in games:
         try:
-            service.predict(game_id=g.gameId)
+            service.generate_and_save(game_id=g.gameId)
             success += 1
         except Exception as e:  # noqa: BLE001
             failures.append(e)
@@ -88,6 +89,26 @@ def run_daily_batch_job() -> None:
         DatabaseSaver.release_daily_batch_lock(lock_conn)
 
 
+def run_precompute_retry_job() -> None:
+    """저장되지 않은 경기만 다시 사전계산한다. 이미 저장된 경기는 generate_and_save가 건너뛴다."""
+    target_date = datetime.now(tz=KST).date() - timedelta(days=1)
+    db_saver = DatabaseSaver(settings.db_config(), dry_run=False)
+
+    lock_conn = db_saver.try_acquire_daily_batch_lock()
+    if lock_conn is None:
+        print("[스케줄러] 일일 배치 실행 중 - 사전계산 재시도 스킵")
+        return
+
+    try:
+        last_run = db_saver.get_last_run_date()
+        if last_run is None or last_run < target_date:
+            print("[스케줄러] 오늘 통계 갱신이 아직 끝나지 않음 - 사전계산 재시도 스킵")
+            return
+        _precompute_predictions()
+    finally:
+        DatabaseSaver.release_daily_batch_lock(lock_conn)
+
+
 def _log_job_error(event) -> None:
     print(f"[스케줄러] job={event.job_id} 실행 실패: {event.exception}")
 
@@ -102,6 +123,15 @@ def start_scheduler() -> BackgroundScheduler:
         minute=0,
         id="daily_update",
         next_run_time=datetime.now(tz=KST) + timedelta(seconds=STARTUP_RUN_DELAY_SECONDS),
+        misfire_grace_time=3600,
+        coalesce=True,
+        max_instances=1,
+    )
+    scheduler.add_job(
+        run_precompute_retry_job,
+        "interval",
+        hours=PRECOMPUTE_RETRY_INTERVAL_HOURS,
+        id="precompute_retry",
         misfire_grace_time=3600,
         coalesce=True,
         max_instances=1,
