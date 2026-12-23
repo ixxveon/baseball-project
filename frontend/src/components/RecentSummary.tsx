@@ -16,6 +16,7 @@ export default function RecentSummary({ teamId }: RecentSummaryProps): React.JSX
         let cancelled = false;
         setLoading(true);
         setError(null);
+        setRecord(null);
         fetchRecentRecord(teamId)
             .then((result) => {
                 if (cancelled) return;
@@ -33,23 +34,31 @@ export default function RecentSummary({ teamId }: RecentSummaryProps): React.JSX
         };
     }, [teamId]);
 
+    // 조회가 끝났는데 기록이 없거나(null) 경기 수가 0인 경우 (비시즌 등)
+    const isEmpty = !loading && !error && (!record || record.gamesCount === 0);
+
     return (
         <div className="recent-box">
             <h3 className="recent-box-title">최근 성적 요약</h3>
 
+            {/* teamId가 null이면 상수에도 없는 팀명이라는 뜻이므로 로딩이 아니라 종료 상태로 안내 */}
             {teamId === null && (
-                <p className="recent-box-status">응원팀 정보를 확인하는 중...</p>
+                <p className="recent-box-status">응원팀 정보를 확인할 수 없습니다.</p>
             )}
 
             {teamId !== null && loading && (
                 <p className="recent-box-status">불러오는 중...</p>
             )}
 
-            {error && (
+            {teamId !== null && error && (
                 <p className="recent-box-error">{error}</p>
             )}
 
-            {!loading && !error && record && (
+            {teamId !== null && isEmpty && (
+                <p className="recent-box-status">최근 경기 기록이 없습니다.</p>
+            )}
+
+            {teamId !== null && !loading && !error && record && record.gamesCount > 0 && (
                 <div className="summary-wrapper">
                     <div className="donut-stat">
                         <div className={`donut-circle ${record.winRate >= 50 ? 'win' : 'lose'}`}>

@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axiosInstance from '../api/axiosInstance';
+import { useMyInfo } from '../hooks/useMyInfo';
+import { findTeamNameById } from '../constants/teams';
 
 export interface GameSummary {
     pitcherComparison: string;
@@ -26,42 +28,70 @@ export interface CalendarGame {
     summary?: GameSummary | null;
 }
 
-const KBO_TEAMS = ['KIA', 'LG', '두산', 'KT', 'SSG', 'NC', '한화', '롯데', '삼성', '키움'];
+const KBO_TEAMS = ['KIA', 'LG', '두산', 'KT', 'SSG', 'NC', '한화', '롯데', '삼성', '키움'] as const;
+
+const toShortTeamName = (fullName: string): string => fullName.split(' ')[0];
+
+const pad = (n: number): string => String(n).padStart(2, '0');
+
+const getCurrentYearMonth = (): string => {
+    const now = new Date();
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
+};
+
+const getTodayString = (): string => {
+    const now = new Date();
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+};
 
 export const DirectRecommendCalendar: React.FC = () => {
-    const [selectedTeam, setSelectedTeam] = useState<string>('KIA');
-    const [currentYearMonth, setCurrentYearMonth] = useState<string>('2026-08');
+    const myInfo = useMyInfo();
+    const [chosenTeam, setChosenTeam] = useState<string | null>(null);
+
+    const favoriteTeamName = findTeamNameById(myInfo?.favoriteTeamId);
+    const selectedTeam: string =
+        chosenTeam ?? (favoriteTeamName ? toShortTeamName(favoriteTeamName) : KBO_TEAMS[0]);
+    const [currentYearMonth, setCurrentYearMonth] = useState<string>(getCurrentYearMonth);
     const [games, setGames] = useState<Record<string, CalendarGame>>({});
     const [loading, setLoading] = useState<boolean>(false);
     const [selectedGame, setSelectedGame] = useState<CalendarGame | null>(null);
+    const today = getTodayString();
 
     useEffect(() => {
+        let cancelled = false;
+
+        const fetchCalendarData = async () => {
+            setLoading(true);
+            try {
+                const response = await axiosInstance.get('/calendar/recommendations', {
+                    params: {
+                        teamName: selectedTeam,
+                        yearMonth: currentYearMonth,
+                    },
+                });
+                if (cancelled) return;
+
+                const data: CalendarGame[] = response.data.data || response.data;
+
+                const gameMap: Record<string, CalendarGame> = {};
+                data.forEach((game) => {
+                    gameMap[game.matchDate] = game;
+                });
+                setGames(gameMap);
+            } catch (error) {
+                if (cancelled) return;
+                console.error('직관 추천 데이터 로딩 실패:', error);
+            } finally {
+                if (!cancelled) setLoading(false);
+            }
+        };
+
         void fetchCalendarData();
+
+        return () => {
+            cancelled = true;
+        };
     }, [selectedTeam, currentYearMonth]);
-
-    const fetchCalendarData = async () => {
-        setLoading(true);
-        try {
-            const response = await axiosInstance.get('/calendar/recommendations', {
-                params: {
-                    teamName: selectedTeam,
-                    yearMonth: currentYearMonth,
-                },
-            });
-
-            const data: CalendarGame[] = response.data.data || response.data;
-
-            const gameMap: Record<string, CalendarGame> = {};
-            data.forEach((game) => {
-                gameMap[game.matchDate] = game;
-            });
-            setGames(gameMap);
-        } catch (error) {
-            console.error('직관 추천 데이터 로딩 실패:', error);
-        } finally {
-            setLoading(false);
-        }
-    };
 
     const getTrafficLightStyle = (score: number) => {
         if (score >= 60) return { bg: '#10b981', color: '#ffffff' };
@@ -163,11 +193,11 @@ export const DirectRecommendCalendar: React.FC = () => {
                                                     padding: '2px 7px',
                                                     borderRadius: '12px',
                                                     fontWeight: 800,
-                                                    backgroundColor: '#94a3b8',
-                                                    color: '#ffffff',
+                                                    backgroundColor: game.matchDate < today ? '#cbd5e1' : '#94a3b8',
+                                                    color: game.matchDate < today ? '#475569' : '#ffffff',
                                                 }}
                                             >
-                                                분석 전
+                                                {game.matchDate < today ? '종료' : '분석 전'}
                                             </span>
                                         )}
                                     </div>
@@ -244,7 +274,7 @@ export const DirectRecommendCalendar: React.FC = () => {
                 <div style={{ display: 'flex', gap: '12px' }}>
                     <select
                         value={selectedTeam}
-                        onChange={(e) => setSelectedTeam(e.target.value)}
+                        onChange={(e) => setChosenTeam(e.target.value)}
                         style={{
                             backgroundColor: '#f8fafc',
                             color: '#0f172a',
@@ -383,7 +413,9 @@ export const DirectRecommendCalendar: React.FC = () => {
                             </div>
                         ) : (
                             <div style={{ fontSize: '13px', color: '#94a3b8', padding: '20px 0', textAlign: 'center' }}>
-                                상세 분석 내용이 아직 준비되지 않았습니다.
+                                {selectedGame.matchDate < today
+                                    ? '지난 경기는 AI 분석을 제공하지 않습니다.'
+                                    : '상세 분석 내용이 아직 준비되지 않았습니다.'}
                             </div>
                         )}
                     </div>

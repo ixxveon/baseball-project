@@ -8,6 +8,7 @@ import psycopg2.extras
 from core.config import settings
 
 PREDICTION_WINDOW_DAYS = 14
+KST = ZoneInfo("Asia/Seoul")
 
 
 class PredictionWindowError(ValueError):
@@ -157,14 +158,16 @@ class PostgresPredictionRepository:
             result_json: dict[str, Any],
             recommendation_score: int,
             weather_adjustment: int,
+            matchup_json: dict[str, Any],
     ) -> None:
         import json
 
         with self._connect() as conn, conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO ai_predictions (game_id, home_win_prob, result_json, recommendation_score, weather_adjustment)
-                VALUES (%s, %s, %s, %s, %s);
+                INSERT INTO ai_predictions (game_id, home_win_prob, result_json, recommendation_score, weather_adjustment,
+                                            matchup_json)
+                VALUES (%s, %s, %s, %s, %s, %s);
                 """,
                 (
                     game_id,
@@ -172,17 +175,20 @@ class PostgresPredictionRepository:
                     json.dumps(result_json, ensure_ascii=False),
                     recommendation_score,
                     weather_adjustment,
+                    json.dumps(matchup_json, ensure_ascii=False),
                 ),
             )
 
     def get_cached_prediction(self, game_id: int) -> dict[str, Any] | None:
-        """오늘 이미 생성된 예측이 있으면 그대로 반환 (LLM 재호출 방지). 없거나 어제 이전 것이면 None."""
+        """오늘 이미 생성된 예측이 있으면 그대로 반환 (LLM 재호출 방지). 없거나 어제 이전 것이면 None.
+        matchup_json이 없는 이전 형식 행도 없는 것으로 본다."""
         with self._connect() as conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute(
                 """
-                SELECT result_json, recommendation_score, home_win_prob, weather_adjustment, created_at
+                SELECT result_json, matchup_json, recommendation_score, home_win_prob, weather_adjustment, created_at
                 FROM ai_predictions
                 WHERE game_id = %s
+                  AND matchup_json IS NOT NULL
                 ORDER BY created_at DESC
                     LIMIT 1;
                 """,
@@ -194,7 +200,7 @@ class PostgresPredictionRepository:
             return None
 
         today = datetime.now(tz=ZoneInfo("Asia/Seoul")).date()
-        if row["created_at"].date() != today:
+        if row["created_at"].astimezone(KST).date() != today:  # created_at은 TIMESTAMPTZ라 KST로 바꿔 비교
             return None
 
         return {
@@ -202,6 +208,7 @@ class PostgresPredictionRepository:
             "recommendation_score": row["recommendation_score"],
             "home_win_prob": float(row["home_win_prob"]),
             "weather_adjustment": row["weather_adjustment"],
+            "matchup_json": row["matchup_json"],
         }
 
     def get_recent_team_record(self, team_id: int, limit: int = 10) -> dict[str, Any]:
@@ -262,7 +269,7 @@ class PostgresPredictionRepository:
                     LEFT JOIN LATERAL (
                     SELECT recommendation_score, home_win_prob, weather_adjustment
                     FROM ai_predictions
-                    WHERE game_id = g.game_id AND created_at::date = %s
+                    WHERE game_id = g.game_id AND (created_at AT TIME ZONE 'Asia/Seoul')::date = %s
                     ORDER BY created_at DESC
                     LIMIT 1
                     ) p ON true
