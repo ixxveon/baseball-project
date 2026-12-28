@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { UserStats, GameRecord } from '../data/mockMyPage';
 import { useMyInfo } from '../hooks/useMyInfo';
 import { KBO_TEAMS } from '../constants/teams';
 import axiosInstance from '../api/axiosInstance';
+import { UserStats, GameRecord } from '../types';
 import axios from 'axios';
 
 // 백엔드 GET /attendances/me 가 내려주는 직관 기록 1건
@@ -39,6 +39,14 @@ const RESULT_LABEL: Record<RecordResult, string> = {
     DRAW: '무',
     CANCELED: '취소',
     NONE: '-',
+};
+
+const RESULT_CLASS: Record<RecordResult, string> = {
+    WIN: 'win',
+    LOSE: 'lose',
+    DRAW: 'draw',
+    CANCELED: 'canceled',
+    NONE: 'none',
 };
 
 // 내 응원팀 기준으로 상대팀/승패를 계산한다.
@@ -91,6 +99,7 @@ export default function MyPage(): React.JSX.Element {
 
     const [items, setItems] = useState<AttendanceItem[]>([]);
     const [loading, setLoading] = useState<boolean>(true);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [gpsMessage, setGpsMessage] = useState<string | null>(null);
     const [gpsSuccess, setGpsSuccess] = useState<boolean>(false);
 
@@ -112,11 +121,13 @@ export default function MyPage(): React.JSX.Element {
     };
 
     const fetchAttendances = async (): Promise<void> => {
+        setLoadError(null);
         try {
             const res = await axiosInstance.get<{ data: AttendanceItem[] }>('/attendances/me');
             setItems(res.data.data ?? []);
         } catch (err) {
             console.error('직관 기록 조회 실패:', err);
+            setLoadError('직관 기록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
         } finally {
             setLoading(false);
         }
@@ -239,7 +250,10 @@ export default function MyPage(): React.JSX.Element {
           .history-meta { font-size: 12px; color: #94a3b8; margin-top: 2px; }
           .history-result { font-size: 14px; font-weight: 700; }
           .history-result.win { color: #E6002D; }
-          .history-result.lose { color: #94a3b8; }
+          .history-result.lose { color: #64748b; }
+          .history-result.draw { color: #475569; }
+          .history-result.canceled { color: #94a3b8; text-decoration: line-through; }
+          .history-result.none { color: #cbd5e1; }
 
           @media (max-width: 900px) {
             .mypage-container { padding: 24px 16px 80px; }
@@ -309,6 +323,8 @@ export default function MyPage(): React.JSX.Element {
                         <div className="history-list">
                             {loading ? (
                                 <div className="card-desc">직관 기록을 불러오는 중입니다...</div>
+                            ) : loadError ? (
+                                <div className="card-desc" style={{ color: '#dc2626' }}>{loadError}</div>
                             ) : history.length === 0 ? (
                                 <div className="card-desc">아직 직관 기록이 없습니다.</div>
                             ) : (
@@ -320,7 +336,7 @@ export default function MyPage(): React.JSX.Element {
                                                 {game.date} · {game.stadium} · {game.verifyMethod === 'GPS' ? '위치 인증' : '티켓 인증'}
                                             </div>
                                         </div>
-                                        <span className={`history-result ${game.result === 'WIN' ? 'win' : 'lose'}`}>
+                                        <span className={`history-result ${RESULT_CLASS[game.result]}`}>
                                             {RESULT_LABEL[game.result]}
                                         </span>
                                     </div>
