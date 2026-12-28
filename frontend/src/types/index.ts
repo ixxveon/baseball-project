@@ -38,3 +38,23 @@ export interface PostComment {
     content: string;
     createdAt: string;
 }
+
+export type VerifyMethod = 'GPS' | 'TICKET';
+
+export type GameResult = 'WIN' | 'LOSE' | 'DRAW' | 'CANCELED';
+
+export interface UserStats {
+    totalAttendances: number;
+    wins: number;
+    draws: number;
+    losses: number;
+}
+
+export interface GameRecord {
+    id: number;
+    date: string;
+    opponent: string;
+    stadium: string;
+    verifyMethod: VerifyMethod;
+    result: GameResult;
+}
