@@ -25,5 +25,21 @@ CREATE INDEX IF NOT EXISTS idx_ai_predictions_game_id_created_at
     ON ai_predictions (game_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS batch_run_log (
-                                             run_date DATE PRIMARY KEY
+    run_date DATE PRIMARY KEY
 );
+
+CREATE TABLE IF NOT EXISTS hitter_game_stats (
+    player_id BIGINT        NOT NULL,
+    game_id   BIGINT        NOT NULL REFERENCES games (game_id),
+    hitter_pa INTEGER       NOT NULL,
+    game_wrc  NUMERIC(7, 2) NOT NULL,
+    PRIMARY KEY (player_id, game_id)
+    );
+
+CREATE TABLE IF NOT EXISTS pitcher_game_stats (
+    player_id   BIGINT        NOT NULL,
+    game_id     BIGINT        NOT NULL REFERENCES games (game_id),
+    pitcher_ip  NUMERIC(4, 1) NOT NULL,
+    earned_runs NUMERIC(5, 2) NOT NULL,
+    PRIMARY KEY (player_id, game_id)
+    );
